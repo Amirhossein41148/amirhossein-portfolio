@@ -173,6 +173,8 @@ const World = {
   keys: Object.create(null),
   joy: { x: 0, y: 0, active: false },     // -1..1 from the on-screen stick
   locked: false, bobT: 0, activeNode: null,
+  navHold: null,          // landing spot of a nav teleport — proximity is hands-off until the player walks away from it
+  dismissed: null,        // zone whose panel the visitor closed by hand — proximity must not reopen it while they are still inside
   bloomOn: true, ready: false,
   inputBlocked: false,                    // true while the lightbox is open
   storm: { t: 3, flash: 0 },
@@ -1017,6 +1019,15 @@ const World = {
     );
     this.pitch = -0.05;
     this.vel.set(0, 0, 0);
+    /* The nav click / number key that called this opens the destination
+       panel itself. Claim the destination here and hold proximity off until
+       the player walks away from the landing spot — otherwise the very next
+       proximity pass (the camera lands 7 units OUTSIDE the destination zone,
+       often still inside the zone the player came from) slams the panel the
+       nav just opened. */
+    this.activeNode = id;
+    this.navHold = { x: this.camera.position.x, z: this.camera.position.z };
+    this.dismissed = null;
   },
 
   _move(dt) {
@@ -1083,6 +1094,10 @@ const World = {
     this.nodes.forEach(n => {
       const d = Math.hypot(p.x - n.position.x, p.z - n.position.z);
       const inside = d < n.radius;
+      /* Hysteresis: the zone you are already in only counts as LEFT beyond
+         radius + 1.5. Entering and leaving on the same radius made a player
+         standing on a zone edge flicker the panel open/closed every frame. */
+      const inZone = d < (n.id === this.activeNode ? n.radius + 1.5 : n.radius);
       const k = inside ? 1 : Math.max(0, 1 - (d - n.radius) / 8);
       n.prox.material.opacity = 0.16 + k * 0.42;
       if (n.light) n.light.intensity = n.baseIntensity + k * 2.6;
@@ -1092,13 +1107,37 @@ const World = {
         n.glow.scale.set(s, s, 1);
       }
       n.core.scale.setScalar(1 + k * 0.22);
-      if (inside && d < bestD) { bestD = d; best = n.id; }
+      if (inZone && d < bestD) { bestD = d; best = n.id; }
     });
 
+    /* A zone the visitor closed by hand stays dismissed until they have
+       fully left it (beyond the hysteresis ring) — one step inside it must
+       not reopen what they just closed. */
+    if (this.dismissed) {
+      const dn = this.nodes.find(n => n.id === this.dismissed);
+      if (!dn || Math.hypot(p.x - dn.position.x, p.z - dn.position.z) > dn.radius + 1.5) {
+        this.dismissed = null;
+      }
+    }
+
+    /* Hands off while a nav teleport is settling: the destination panel was
+       opened by the click, and proximity only resumes once the player has
+       walked more than 2 units from the landing spot. */
+    if (this.navHold) {
+      if (Math.hypot(p.x - this.navHold.x, p.z - this.navHold.z) > 2.0) this.navHold = null;
+      else return;
+    }
+
     if (best !== this.activeNode) {
+      const prev = this.activeNode;
       this.activeNode = best;
-      if (best) UI.openPanel(best, true);
-      else UI.closePanel(true);
+      if (best) {
+        if (best !== this.dismissed) UI.openPanel(best, true);
+      } else if (prev !== null && UI.current === prev) {
+        /* Only ever auto-close the panel that belongs to the zone just
+           left — never a panel the visitor opened for somewhere else. */
+        UI.closePanel(true);
+      }
     }
   },
 

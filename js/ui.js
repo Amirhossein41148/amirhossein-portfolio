@@ -251,7 +251,14 @@ const UI = {
     if (node) this.el.zone.textContent = node.label;
   },
 
-  closePanel() {
+  closePanel(fromWorld = false) {
+    /* A hand close (✕, double-tap) inside a zone dismisses that zone: the
+       proximity watcher must not reopen the panel while the visitor is
+       still standing in it. Proximity's own closes pass `true` and never
+       dismiss — leaving a zone is not a dismissal. */
+    if (!fromWorld && typeof World !== 'undefined' && World.activeNode) {
+      World.dismissed = World.activeNode;
+    }
     this.el.panels.querySelectorAll('.panel').forEach(p => {
       p.classList.remove('open');
       p.setAttribute('aria-hidden', 'true');
@@ -417,7 +424,7 @@ const UI = {
       const now = Date.now();
       if (now - lastTap < 300) {
         if (this.current) this.closePanel();
-        else if (World.activeNode) this.openPanel(World.activeNode);
+        else if (World.activeNode) { World.dismissed = null; this.openPanel(World.activeNode); }
       }
       lastTap = now;
     }, { passive: true });
