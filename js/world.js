@@ -621,10 +621,9 @@ const World = {
   },
 
   /* -------------------------------------------------------------- nodes */
-  _labelSprite(text, colourHex, scale = 6.6) {
-    const cv = document.createElement('canvas');
-    cv.width = 640; cv.height = 160;
+  _drawLabel(cv, text, colourHex) {
     const c = cv.getContext('2d');
+    c.clearRect(0, 0, cv.width, cv.height);
     c.textAlign = 'center'; c.textBaseline = 'middle';
     c.shadowColor = colourHex; c.shadowBlur = 28;
     c.fillStyle = colourHex;
@@ -632,19 +631,47 @@ const World = {
     c.fillText(text, 320, 84);
     c.shadowBlur = 0; c.globalAlpha = 0.35; c.fillStyle = '#ffffff';
     c.fillText(text, 320, 84);
+    c.globalAlpha = 1;
+  },
 
+  _labelTexture(text, colourHex) {
+    const cv = document.createElement('canvas');
+    cv.width = 640; cv.height = 160;
+    this._drawLabel(cv, text, colourHex);
     const tex = new THREE.CanvasTexture(cv);
     tex.encoding = THREE.sRGBEncoding;
-    /* 640x160 is not power-of-two. WebGL1 — i.e. most Android browsers — cannot
+    /* 640x160 is not power-of-two. Older mobile GPU 3D — i.e. most Android browsers — cannot
        build mipmaps for a NPOT texture and renders it BLACK if you ask it to.
        Clamp and use non-mip filtering so the zone labels are visible on a phone. */
     tex.generateMipmaps = false;
     tex.minFilter = THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    return tex;
+  },
+
+  _labelSprite(text, colourHex, scale = 6.6) {
+    const tex = this._labelTexture(text, colourHex);
     const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
     spr.scale.set(scale, scale / 4, 1);
+    spr.userData.label = { text, colourHex };
     return spr;
+  },
+
+  /* Re-render every zone label in the real font. Labels are canvas textures
+     drawn during init; if Orbitron had not arrived by then they were baked
+     in the fallback font for the life of the page. main.js calls this on
+     document.fonts.ready. */
+  refreshLabels() {
+    if (!this.scene) return;
+    this.scene.traverse(o => {
+      if (!o.isSprite || !o.userData || !o.userData.label) return;
+      const { text, colourHex } = o.userData.label;
+      const old = o.material.map;
+      o.material.map = this._labelTexture(text, colourHex);
+      if (old) old.dispose();
+      o.material.needsUpdate = true;
+    });
   },
 
   _nodes() {
