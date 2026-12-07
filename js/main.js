@@ -3,7 +3,7 @@
    Desktop: pointer lock + WASD. Mobile: on-screen joystick + look pad (ui.js).
    ========================================================================= */
 
-(function () {
+(async function () {
   'use strict';
 
   const canvas = document.getElementById('scene');
@@ -21,6 +21,22 @@
          'Check that the vendor/ folder sits next to index.html and that you are serving over http (not file://).');
     return;
   }
+
+  /* Zone labels (world.js) and card art (posters.js) are painted to canvas
+     with Orbitron/Rajdhani. Painted before the webfont arrives, that text is
+     baked in the fallback font for the life of the page — so give the fonts
+     a bounded chance to land BEFORE anything is drawn. Never longer than
+     2.5s, and a font failure must never block boot. Labels additionally
+     re-render on document.fonts.ready (below) if they still missed it. */
+  try {
+    await Promise.race([
+      Promise.all([
+        document.fonts.load('700 76px Orbitron'),
+        document.fonts.load('500 20px Rajdhani')
+      ]),
+      new Promise(r => setTimeout(r, 2500))
+    ]);
+  } catch (e) { /* fonts are decoration — boot continues in the fallback */ }
 
   /* UI.init() builds every panel and card. It was outside the try/catch, so a
      throw in there (a bad photo path, a missing element) killed boot with the
@@ -81,6 +97,12 @@
     const m = bootError && bootError.message ? bootError.message : String(bootError || 'unknown');
     fail('The 3D scene could not start.', m);
     return;
+  }
+
+  /* If the fonts landed after the bounded wait above, repaint the zone
+     labels in the real font now that they are available. */
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => { if (World.ready) World.refreshLabels(); });
   }
 
   /* ------------------------------------------------------- pointer lock */

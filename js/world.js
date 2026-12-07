@@ -173,6 +173,8 @@ const World = {
   keys: Object.create(null),
   joy: { x: 0, y: 0, active: false },     // -1..1 from the on-screen stick
   locked: false, bobT: 0, activeNode: null,
+  navHold: null,          // landing spot of a nav teleport — proximity is hands-off until the player walks away from it
+  dismissed: null,        // zone whose panel the visitor closed by hand — proximity must not reopen it while they are still inside
   bloomOn: true, ready: false,
   inputBlocked: false,                    // true while the lightbox is open
   storm: { t: 3, flash: 0 },
@@ -316,18 +318,40 @@ const World = {
     this.renderer.toneMappingExposure = 1.18;
 
     /* If the context is lost (backgrounded tab, GPU reset, thermal throttle)
-       the canvas goes black permanently unless we handle it. */
-    canvas.addEventListener('webglcontextlost', e => {
-      e.preventDefault();
-      this.contextLost = true;
-      if (window.__bootFail) {
-        __bootFail('The graphics context was lost.',
-          'This usually means the GPU reset or the device ran low on memory. Reload to recover.');
-      }
-    });
-    canvas.addEventListener('webglcontextrestored', () => {
-      this.contextLost = false;
-    });
+       the canvas goes black permanently unless we handle it.
+       Registered ONCE (see the _bound guard below): a low-tier retry re-runs
+       init(), and stacking duplicate lost/restored/resize handlers made
+       every retry handle the same event one more time than the last.
+       Before the first frame, a lost context is a boot failure and keeps the
+       __bootFail path. AFTER the scene is running it is usually transient —
+       a toast, not an error card; __bootFail would be swallowed there anyway
+       because the loader is already gone. */
+    if (!this._bound) {
+      canvas.addEventListener('webglcontextlost', e => {
+        e.preventDefault();
+        this.contextLost = true;
+        if (!this.ready) {
+          if (window.__bootFail) {
+            __bootFail('The graphics context was lost.',
+              'This usually means the GPU reset or the device ran low on memory. Reload to recover.');
+          }
+          return;
+        }
+        this._toast(true, false);
+        clearTimeout(this._toastTimer);
+        this._toastTimer = setTimeout(() => {
+          if (this.contextLost) this._toast(true, true);   // still gone after 5s: offer the reload
+        }, 5000);
+      });
+      canvas.addEventListener('webglcontextrestored', () => {
+        this.contextLost = false;
+        clearTimeout(this._toastTimer);
+        this._toast(false, false);
+        this._resize();
+      });
+      const rb = document.querySelector('#toast .toast-reload');
+      if (rb) rb.addEventListener('click', () => location.reload());
+    }
 
     if (window.__bootlog) __bootlog('Building the city…');
     this._lights();
@@ -363,8 +387,11 @@ const World = {
       throw new Error('First render failed: ' + (e && e.message ? e.message : e));
     }
 
-    addEventListener('resize', () => this._resize());
-    addEventListener('orientationchange', () => setTimeout(() => this._resize(), 250));
+    if (!this._bound) {
+      addEventListener('resize', () => this._resize());
+      addEventListener('orientationchange', () => setTimeout(() => this._resize(), 250));
+      this._bound = true;
+    }
     this.ready = true;
     if (window.__bootlog) __bootlog('Scene ready.');
   },
@@ -594,10 +621,9 @@ const World = {
   },
 
   /* -------------------------------------------------------------- nodes */
-  _labelSprite(text, colourHex, scale = 6.6) {
-    const cv = document.createElement('canvas');
-    cv.width = 640; cv.height = 160;
+  _drawLabel(cv, text, colourHex) {
     const c = cv.getContext('2d');
+    c.clearRect(0, 0, cv.width, cv.height);
     c.textAlign = 'center'; c.textBaseline = 'middle';
     c.shadowColor = colourHex; c.shadowBlur = 28;
     c.fillStyle = colourHex;
@@ -605,19 +631,47 @@ const World = {
     c.fillText(text, 320, 84);
     c.shadowBlur = 0; c.globalAlpha = 0.35; c.fillStyle = '#ffffff';
     c.fillText(text, 320, 84);
+    c.globalAlpha = 1;
+  },
 
+  _labelTexture(text, colourHex) {
+    const cv = document.createElement('canvas');
+    cv.width = 640; cv.height = 160;
+    this._drawLabel(cv, text, colourHex);
     const tex = new THREE.CanvasTexture(cv);
     tex.encoding = THREE.sRGBEncoding;
-    /* 640x160 is not power-of-two. WebGL1 — i.e. most Android browsers — cannot
+    /* 640x160 is not power-of-two. Older mobile GPU 3D — i.e. most Android browsers — cannot
        build mipmaps for a NPOT texture and renders it BLACK if you ask it to.
        Clamp and use non-mip filtering so the zone labels are visible on a phone. */
     tex.generateMipmaps = false;
     tex.minFilter = THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    return tex;
+  },
+
+  _labelSprite(text, colourHex, scale = 6.6) {
+    const tex = this._labelTexture(text, colourHex);
     const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
     spr.scale.set(scale, scale / 4, 1);
+    spr.userData.label = { text, colourHex };
     return spr;
+  },
+
+  /* Re-render every zone label in the real font. Labels are canvas textures
+     drawn during init; if Orbitron had not arrived by then they were baked
+     in the fallback font for the life of the page. main.js calls this on
+     document.fonts.ready. */
+  refreshLabels() {
+    if (!this.scene) return;
+    this.scene.traverse(o => {
+      if (!o.isSprite || !o.userData || !o.userData.label) return;
+      const { text, colourHex } = o.userData.label;
+      const old = o.material.map;
+      o.material.map = this._labelTexture(text, colourHex);
+      if (old) old.dispose();
+      o.material.needsUpdate = true;
+    });
   },
 
   _nodes() {
@@ -1017,6 +1071,15 @@ const World = {
     );
     this.pitch = -0.05;
     this.vel.set(0, 0, 0);
+    /* The nav click / number key that called this opens the destination
+       panel itself. Claim the destination here and hold proximity off until
+       the player walks away from the landing spot — otherwise the very next
+       proximity pass (the camera lands 7 units OUTSIDE the destination zone,
+       often still inside the zone the player came from) slams the panel the
+       nav just opened. */
+    this.activeNode = id;
+    this.navHold = { x: this.camera.position.x, z: this.camera.position.z };
+    this.dismissed = null;
   },
 
   _move(dt) {
@@ -1076,6 +1139,21 @@ const World = {
     }
   },
 
+  /* Show/hide the non-fatal graphics toast (#toast in index.html). */
+  _toast(show, withReload) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    if (!show) {
+      el.classList.add('hidden');
+      el.setAttribute('aria-hidden', 'true');
+      return;
+    }
+    const rb = el.querySelector('.toast-reload');
+    if (rb) rb.classList.toggle('hidden', !withReload);
+    el.classList.remove('hidden');
+    el.setAttribute('aria-hidden', 'false');
+  },
+
   _proximity() {
     let best = null, bestD = Infinity;
     const p = this.camera.position;
@@ -1083,6 +1161,10 @@ const World = {
     this.nodes.forEach(n => {
       const d = Math.hypot(p.x - n.position.x, p.z - n.position.z);
       const inside = d < n.radius;
+      /* Hysteresis: the zone you are already in only counts as LEFT beyond
+         radius + 1.5. Entering and leaving on the same radius made a player
+         standing on a zone edge flicker the panel open/closed every frame. */
+      const inZone = d < (n.id === this.activeNode ? n.radius + 1.5 : n.radius);
       const k = inside ? 1 : Math.max(0, 1 - (d - n.radius) / 8);
       n.prox.material.opacity = 0.16 + k * 0.42;
       if (n.light) n.light.intensity = n.baseIntensity + k * 2.6;
@@ -1092,13 +1174,37 @@ const World = {
         n.glow.scale.set(s, s, 1);
       }
       n.core.scale.setScalar(1 + k * 0.22);
-      if (inside && d < bestD) { bestD = d; best = n.id; }
+      if (inZone && d < bestD) { bestD = d; best = n.id; }
     });
 
+    /* A zone the visitor closed by hand stays dismissed until they have
+       fully left it (beyond the hysteresis ring) — one step inside it must
+       not reopen what they just closed. */
+    if (this.dismissed) {
+      const dn = this.nodes.find(n => n.id === this.dismissed);
+      if (!dn || Math.hypot(p.x - dn.position.x, p.z - dn.position.z) > dn.radius + 1.5) {
+        this.dismissed = null;
+      }
+    }
+
+    /* Hands off while a nav teleport is settling: the destination panel was
+       opened by the click, and proximity only resumes once the player has
+       walked more than 2 units from the landing spot. */
+    if (this.navHold) {
+      if (Math.hypot(p.x - this.navHold.x, p.z - this.navHold.z) > 2.0) this.navHold = null;
+      else return;
+    }
+
     if (best !== this.activeNode) {
+      const prev = this.activeNode;
       this.activeNode = best;
-      if (best) UI.openPanel(best, true);
-      else UI.closePanel(true);
+      if (best) {
+        if (best !== this.dismissed) UI.openPanel(best, true);
+      } else if (prev !== null && UI.current === prev) {
+        /* Only ever auto-close the panel that belongs to the zone just
+           left — never a panel the visitor opened for somewhere else. */
+        UI.closePanel(true);
+      }
     }
   },
 

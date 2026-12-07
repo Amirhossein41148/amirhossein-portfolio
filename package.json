@@ -1,6 +1,6 @@
 {
   "name": "amirhossein-portfolio",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Walkable cyberpunk 3D portfolio built with Three.js",
   "private": true,
   "scripts": {
