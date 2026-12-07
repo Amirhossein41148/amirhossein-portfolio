@@ -58,7 +58,7 @@ const Audio2 = {
      from localStorage in init() if the visitor turned it off. */
   on: true,
   started: false,       // has the graph been built
-  unlocked: false,      // has the browser let us make sound
+  _stateWired: false,   // ctx 'statechange' listener attached (in _start)
   KEY: 'amirhossein.music',
   timer: null,
   step: 0,              // 16th-note counter
@@ -102,28 +102,29 @@ const Audio2 = {
        pointer/touch events; a bubble-phase listener on window would never see
        them and the music would stay silent until the button was toggled
        (the off→on Android bug). Capture sees every event first.
-       The retry loop re-asserts ctx.resume() because a few Androids drop the
-       context back to 'suspended' a beat after the first unlock. */
-    const unlock = () => {
-      if (this.unlocked) return;
-      this.unlocked = true;
-      if (this.on) {
-        if (!this.started) this._start();
-        else if (this.ctx) this.ctx.resume();
+
+       Only VALID activation events are listened to — touchend, pointerup,
+       click, keydown. The previous design also counted touchstart /
+       pointerdown and spent every listener with { once:true } while setting
+       a sticky `unlocked` flag: on Android a context created on touchstart
+       (e.g. the first grab of the joystick) is routinely born 'suspended',
+       so the flag claimed "unlocked", all listeners were gone, and the
+       music stayed silent until the button was toggled by hand. Now the
+       listeners STAY until the context reports 'running' for real, and
+       every later valid gesture (releasing the joystick is a touchend)
+       re-asserts resume(). */
+    this._unlockEvents = ['touchend', 'pointerup', 'click', 'keydown'];
+    this._unlockHandler = async () => {
+      if (!this.on) return;
+      if (!this.started) this._start();
+      if (this.ctx && this.ctx.state !== 'running') {
+        try { await this.ctx.resume(); } catch (e) { /* not an activation the browser accepts yet — keep listening */ }
       }
-      let tries = 0;
-      const retry = () => {
-        if (!this.on || !this.ctx) return;
-        if (this.ctx.state === 'running') return;
-        if (++tries > 8) return;
-        this.ctx.resume();
-        setTimeout(retry, 120);
-      };
-      retry();
+      if (this.ctx && this.ctx.state === 'running') this._removeUnlock();
       this._paint();
     };
-    ['pointerdown', 'touchstart', 'touchend', 'pointerup', 'keydown', 'click'].forEach(ev => {
-      addEventListener(ev, unlock, { once: true, capture: true, passive: true });
+    this._unlockEvents.forEach(ev => {
+      addEventListener(ev, this._unlockHandler, { capture: true, passive: true });
     });
 
     if (this._btn) {
@@ -138,10 +139,26 @@ const Audio2 = {
     document.addEventListener('visibilitychange', () => {
       if (!this.ctx) return;
       if (document.hidden) { if (this.ctx.state === 'running') this.ctx.suspend(); }
-      else if (this.on) this.ctx.resume();
+      else if (this.on && this.ctx.state !== 'running') {
+        /* Also the way back from iOS 'interrupted' (a call / Siri drops the
+           context out of 'running' without any gesture). */
+        try { const r = this.ctx.resume(); if (r && r.catch) r.catch(() => {}); } catch (e) { /* keep listening */ }
+        this._paint();
+      }
     });
 
     this._paint();
+  },
+
+  /* "Unlocked" is not a flag we set — it is the context's real state. */
+  _unlocked() { return !!(this.ctx && this.ctx.state === 'running'); },
+
+  _removeUnlock() {
+    if (!this._unlockEvents || !this._unlockHandler) return;
+    this._unlockEvents.forEach(ev => {
+      removeEventListener(ev, this._unlockHandler, { capture: true, passive: true });
+    });
+    this._unlockEvents = null;
   },
 
   toggle() {
@@ -170,9 +187,9 @@ const Audio2 = {
        a failure, it is the browser waiting for a gesture. Saying MUSIC ON there
        would be a lie, and saying MUSIC would look like it is off. */
     const label = !this.on ? 'MUSIC OFF'
-      : (this.unlocked ? 'MUSIC ON' : 'MUSIC ♪');
+      : (this._unlocked() ? 'MUSIC ON' : 'MUSIC ♪');
     this._btn.textContent = label;
-    this._btn.classList.toggle('on', this.on && this.unlocked);
+    this._btn.classList.toggle('on', this.on && this._unlocked());
     this._btn.setAttribute('aria-pressed', this.on ? 'true' : 'false');
   },
 
@@ -232,6 +249,17 @@ const Audio2 = {
        well before they sound or the groove stutters. */
     this.timer = setInterval(() => this._pump(), 40);
     this.started = true;
+
+    /* Paint from the real state from now on, and retire the activation
+       listeners the moment we are truly running (checked here on every
+       statechange, not just inside the gesture handler). */
+    if (this.ctx && !this._stateWired) {
+      this._stateWired = true;
+      this.ctx.addEventListener('statechange', () => {
+        if (this.ctx.state === 'running') this._removeUnlock();
+        this._paint();
+      });
+    }
 
     this.master.gain.setTargetAtTime(0.32, this.ctx.currentTime, 0.8);
   },
