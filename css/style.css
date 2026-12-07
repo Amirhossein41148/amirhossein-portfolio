@@ -664,6 +664,16 @@ body.is-mobile.panel-open .look-pad{pointer-events:none}
   .topbar{flex-wrap:wrap;gap:9px;padding:11px 14px}
   .nav{order:3;width:100%;margin:0}
   .nav-item{padding:6px 11px}
+
+  /* A panel is modal at this width, so the top bar collapses to its logo row
+     while one is open. The wrapped bar (logo + chips + full-width nav) is
+     120-200px tall here — far taller than the panel's top offset — so the
+     panel head slid UNDER the bar, and because .hud children all take
+     pointer events, the bar swallowed every tap on the panel's close (x)
+     button: it looked dead and half of it was hidden behind the nav pills.
+     With the nav and chips gone the bar is ~56px tall, which both panel top
+     offsets (78px above, 64px in the phone block below) clear. */
+  body.panel-open .nav,body.panel-open .topright{display:none}
 }
 
 @media (max-width:720px){
@@ -677,8 +687,9 @@ body.is-mobile.panel-open .look-pad{pointer-events:none}
      than its own contents. A panel on a phone is the ONLY thing you are
      looking at, so it takes the whole screen.
 
-     Top edge clears the HUD bar — which WRAPS to two rows under 900px, hence
-     104px rather than the desktop 78px — plus the notch. Bottom edge goes to
+     Top edge clears the HUD bar plus the notch. While a panel is open the
+     bar is collapsed to its logo row (~56px, see the 900px block), hence
+     64px rather than the desktop 78px. Bottom edge goes to
      the very bottom; the joystick is hidden while a panel is open (see the
      body.is-mobile.panel-open rules above) so nothing is buried.
 
@@ -687,7 +698,7 @@ body.is-mobile.panel-open .look-pad{pointer-events:none}
      touchscreen laptops and DevTools device mode without touch emulation. The
      viewport width is a fact. */
   .panel{
-    top:calc(env(safe-area-inset-top) + 104px);
+    top:calc(env(safe-area-inset-top) + 64px);
     left:0;right:0;bottom:0;width:100%;
     max-height:none;
     border-radius:16px 16px 0 0;
