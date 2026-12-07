@@ -742,6 +742,23 @@ body.is-mobile.panel-open .look-pad{pointer-events:none}
   .radar{display:none}
 }
 
+/* ═══════════════ graphics toast (context loss, non-fatal) ═══════════════ */
+.toast{
+  position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 22px);
+  transform:translateX(-50%);z-index:9600;
+  display:flex;align-items:center;gap:12px;
+  padding:10px 16px;border-radius:999px;
+  background:rgba(4,4,10,.88);border:1px solid var(--line-hot);
+  color:var(--txt);font-family:var(--f-head);font-size:.62rem;letter-spacing:.14em;
+  box-shadow:0 0 24px rgba(0,245,255,.25);backdrop-filter:blur(10px);
+}
+.toast.hidden{display:none}
+.toast-reload{
+  background:var(--cyan);color:#04040a;border:none;border-radius:999px;
+  padding:6px 13px;font-family:var(--f-head);font-size:.6rem;letter-spacing:.14em;cursor:pointer;
+}
+.toast-reload.hidden{display:none}
+
 /* ═══════════════════════════ CARD LIGHTBOX ═══════════════════════════
    Tap a card (in a panel) or a stand (in the gallery ring) and it flies to the
    centre of the screen, full size, with a glitch + neon transition. Closing

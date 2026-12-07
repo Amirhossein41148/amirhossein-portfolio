@@ -318,18 +318,40 @@ const World = {
     this.renderer.toneMappingExposure = 1.18;
 
     /* If the context is lost (backgrounded tab, GPU reset, thermal throttle)
-       the canvas goes black permanently unless we handle it. */
-    canvas.addEventListener('webglcontextlost', e => {
-      e.preventDefault();
-      this.contextLost = true;
-      if (window.__bootFail) {
-        __bootFail('The graphics context was lost.',
-          'This usually means the GPU reset or the device ran low on memory. Reload to recover.');
-      }
-    });
-    canvas.addEventListener('webglcontextrestored', () => {
-      this.contextLost = false;
-    });
+       the canvas goes black permanently unless we handle it.
+       Registered ONCE (see the _bound guard below): a low-tier retry re-runs
+       init(), and stacking duplicate lost/restored/resize handlers made
+       every retry handle the same event one more time than the last.
+       Before the first frame, a lost context is a boot failure and keeps the
+       __bootFail path. AFTER the scene is running it is usually transient —
+       a toast, not an error card; __bootFail would be swallowed there anyway
+       because the loader is already gone. */
+    if (!this._bound) {
+      canvas.addEventListener('webglcontextlost', e => {
+        e.preventDefault();
+        this.contextLost = true;
+        if (!this.ready) {
+          if (window.__bootFail) {
+            __bootFail('The graphics context was lost.',
+              'This usually means the GPU reset or the device ran low on memory. Reload to recover.');
+          }
+          return;
+        }
+        this._toast(true, false);
+        clearTimeout(this._toastTimer);
+        this._toastTimer = setTimeout(() => {
+          if (this.contextLost) this._toast(true, true);   // still gone after 5s: offer the reload
+        }, 5000);
+      });
+      canvas.addEventListener('webglcontextrestored', () => {
+        this.contextLost = false;
+        clearTimeout(this._toastTimer);
+        this._toast(false, false);
+        this._resize();
+      });
+      const rb = document.querySelector('#toast .toast-reload');
+      if (rb) rb.addEventListener('click', () => location.reload());
+    }
 
     if (window.__bootlog) __bootlog('Building the city…');
     this._lights();
@@ -365,8 +387,11 @@ const World = {
       throw new Error('First render failed: ' + (e && e.message ? e.message : e));
     }
 
-    addEventListener('resize', () => this._resize());
-    addEventListener('orientationchange', () => setTimeout(() => this._resize(), 250));
+    if (!this._bound) {
+      addEventListener('resize', () => this._resize());
+      addEventListener('orientationchange', () => setTimeout(() => this._resize(), 250));
+      this._bound = true;
+    }
     this.ready = true;
     if (window.__bootlog) __bootlog('Scene ready.');
   },
@@ -1085,6 +1110,21 @@ const World = {
       this.camera.fov += (wantFov - this.camera.fov) * Math.min(1, dt * 6);
       this.camera.updateProjectionMatrix();
     }
+  },
+
+  /* Show/hide the non-fatal graphics toast (#toast in index.html). */
+  _toast(show, withReload) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    if (!show) {
+      el.classList.add('hidden');
+      el.setAttribute('aria-hidden', 'true');
+      return;
+    }
+    const rb = el.querySelector('.toast-reload');
+    if (rb) rb.classList.toggle('hidden', !withReload);
+    el.classList.remove('hidden');
+    el.setAttribute('aria-hidden', 'false');
   },
 
   _proximity() {

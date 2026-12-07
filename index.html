@@ -355,6 +355,15 @@
   </div>
 </div>
 
+<!-- ░░ GRAPHICS TOAST ░░
+     Non-fatal notice for a lost GPU context AFTER the scene is running
+     (backgrounded tab, GPU reset). Lives outside #hud for the same
+     stacking-context reason as the lightbox, and above it. -->
+<div id="toast" class="toast hidden" role="status" aria-live="polite" aria-hidden="true">
+  <span class="toast-msg">Graphics paused — reconnecting…</span>
+  <button class="toast-reload hidden" type="button">Reload</button>
+</div>
+
 <!-- ░░ CARD LIGHTBOX ░░
      Tapping a card — either in a panel or a stand out in the gallery ring —
      flies it into the middle of the screen at full size with its info.
