@@ -38,7 +38,7 @@ const DATA = {
     tagline: 'Pro Gamer · Motion Designer · Builder',
     github: 'Amirhossein41148',
     githubUrl: 'https://github.com/Amirhossein41148',
-    email: 'amirhossein411484@gmail.com',
+    email: 'AmirhosseinSafaeiOG@gmail.com',
     bio: [
       'Veteran gamer since childhood, now competing at a high level across shooters, MOBAs and story-driven RPGs.',
       '4+ years editing video in Adobe Premiere Pro and Photoshop, 1+ year in After Effects — motion graphics, VFX compositing and full project delivery.',
@@ -109,8 +109,8 @@ const DATA = {
   contact: [
     { icon:'⌘', label:'GITHUB', value:'Amirhossein41148',
       href:'https://github.com/Amirhossein41148' },
-    { icon:'✉', label:'EMAIL',  value:'amirhossein411484@gmail.com',
-      href:'mailto:amirhossein411484@gmail.com' }
+    { icon:'✉', label:'EMAIL',  value:'AmirhosseinSafaeiOG@gmail.com',
+      href:'mailto:AmirhosseinSafaeiOG@gmail.com' }
   ],
 
   /* Zones you can walk to. x/z are world coords, radius = auto-open distance.
